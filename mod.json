@@ -8,7 +8,7 @@
            },
     "id":  "squarified.extra-editor-objects",
     "name":  "Extra Editor Objects",
-    "version":  "v1.0.0",
+    "version":  "v1.0.1",
     "developer":  "squarified",
     "description":  "Adds quality-of-life objects to the editor, helping editing levels, about... 1.5x easier...",
     "tags":  [
@@ -23,8 +23,11 @@
                      },
     "resources":  {
                       "files":  [
+                                    "resources/customobjectsicon.png",
                                     "resources/inverse_rounded_corner.png",
-                                    "resources/customobjectsicon.png"
+                                    "resources/circle_hole_small.png",
+                                    "resources/circle_hole_medium.png",
+                                    "resources/circle_hole_large.png"
                                 ]
                   },
     "repository":  "https://github.com/Squarified-Squary/Extra-Editor-Objects"

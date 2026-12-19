@@ -10,13 +10,27 @@
 
 using namespace geode::prelude;
 
-static std::unordered_set<Ref<GameObject>> g_inverseCorners;
-static std::vector<CCPoint> g_savedCoords;
+struct SavedCustomEntry {
+    CCPoint pos;
+    int type = 1;
+};
+
+static std::unordered_map<Ref<GameObject>, int> g_customObjects;
+static std::vector<SavedCustomEntry> g_savedEntries;
 static int g_activeCustomType = 0;
 static bool g_levelLoaded = false;
 
-static CCSprite* makeCornerSprite(float targetSize = 30.f) {
-    auto spr = CCSprite::create("inverse_rounded_corner.png"_spr);
+static char const* getCustomSpriteName(int type) {
+    switch (type) {
+        case 2: return "circle_hole_small.png"_spr;
+        case 3: return "circle_hole_medium.png"_spr;
+        case 4: return "circle_hole_large.png"_spr;
+        default: return "inverse_rounded_corner.png"_spr;
+    }
+}
+
+static CCSprite* makeCustomSprite(int type, float targetSize = 30.f) {
+    auto spr = CCSprite::create(getCustomSpriteName(type));
     if (!spr) spr = CCSprite::createWithSpriteFrameName("GJ_plusBtn_001.png");
     if (!spr) spr = CCSprite::create();
     if (spr && spr->getContentSize().width > 0.f) {
@@ -27,7 +41,7 @@ static CCSprite* makeCornerSprite(float targetSize = 30.f) {
 
 static CCSprite* makeButtonIcon(float targetSize = 24.f) {
     auto spr = CCSprite::create("customobjectsicon.png"_spr);
-    if (!spr) return makeCornerSprite(targetSize);
+    if (!spr) return makeCustomSprite(1, targetSize);
     if (spr->getContentSize().width > 0.f) {
         spr->setScale(targetSize / spr->getContentSize().width);
     }
@@ -45,49 +59,49 @@ static bool isNearPos(CCPoint a, CCPoint b, float eps = 1.5f) {
     return std::abs(a.x - b.x) <= eps && std::abs(a.y - b.y) <= eps;
 }
 
-static void saveCornersForLevel(GJGameLevel* level) {
+static void saveCustomObjectsForLevel(GJGameLevel* level) {
     if (!level || !g_levelLoaded) return;
     std::vector<matjson::Value> out;
-    for (auto obj : g_inverseCorners) {
-        if (!obj) continue;
+    for (auto const& [obj, type] : g_customObjects) {
+        if (!obj || obj->retainCount() <= 1) continue;
         auto pos = obj->getPosition();
         out.push_back(matjson::makeObject({
             { "x", static_cast<double>(pos.x) },
-            { "y", static_cast<double>(pos.y) }
+            { "y", static_cast<double>(pos.y) },
+            { "t", type }
         }));
     }
     Mod::get()->setSavedValue(getLevelSaveKey(level), out);
     (void)Mod::get()->saveData();
 }
 
-static void loadSavedCoords(GJGameLevel* level) {
-    g_savedCoords.clear();
+static void loadSavedEntries(GJGameLevel* level) {
+    g_savedEntries.clear();
     if (!level) return;
     auto saved = Mod::get()->getSavedValue<std::vector<matjson::Value>>(getLevelSaveKey(level));
     for (auto const& entry : saved) {
         if (entry.isObject() && entry.contains("x") && entry.contains("y")) {
-            g_savedCoords.push_back({
-                static_cast<float>(entry["x"].asDouble().unwrapOr(0.0)),
-                static_cast<float>(entry["y"].asDouble().unwrapOr(0.0))
+            g_savedEntries.push_back({
+                {
+                    static_cast<float>(entry["x"].asDouble().unwrapOr(0.0)),
+                    static_cast<float>(entry["y"].asDouble().unwrapOr(0.0))
+                },
+                static_cast<int>(entry.contains("t") ? entry["t"].asInt().unwrapOr(1) : 1)
             });
         }
     }
 }
-
 class VisualSyncLayer : public CCNode {
 public:
-    std::unordered_map<Ref<GameObject>, Ref<CCSprite>> m_items;
-    unsigned int m_lastUndoCount = 0;
+    struct VisualItem { Ref<CCSprite> spr; int type = 0; };
+    std::unordered_map<Ref<GameObject>, VisualItem> m_items;
+    std::unordered_set<GameObject*> m_seenBaseObjects;
     int m_saveTick = 0;
 
     static VisualSyncLayer* create() {
         auto ret = new VisualSyncLayer();
-        if (ret && ret->init()) {
-            ret->autorelease();
-            return ret;
-        }
-        CC_SAFE_DELETE(ret);
-        return nullptr;
+        if (ret && ret->init()) { ret->autorelease(); return ret; }
+        CC_SAFE_DELETE(ret); return nullptr;
     }
 
     bool init() override {
@@ -96,30 +110,24 @@ public:
         return true;
     }
 
-    void scanForSavedCorners(GJBaseGameLayer* gameLayer) {
-        if (g_savedCoords.empty() || !gameLayer) return;
+    void scanForSavedObjects(GJBaseGameLayer* gameLayer) {
+        if (g_savedEntries.empty() || !gameLayer) return;
         auto tryMatch = [&](GameObject* obj) {
-            if (!obj || obj->m_objectID != 211 || g_inverseCorners.count(obj)) return;
-            for (auto const& t : g_savedCoords) {
-                if (isNearPos(obj->getPosition(), t)) {
-                    g_inverseCorners.insert(obj);
-                    obj->m_isHide = true;
-                    obj->setVisible(false);
-                    break;
+            if (!obj || obj->m_objectID != 211 || g_customObjects.count(obj)) return;
+            for (auto const& t : g_savedEntries) {
+                if (isNearPos(obj->getPosition(), t.pos)) {
+                    g_customObjects[obj] = t.type;
+                    obj->m_isHide = true; obj->setVisible(false); break;
                 }
             }
         };
         if (gameLayer->m_objects) {
-            for (auto node : CCArrayExt<CCObject*>(gameLayer->m_objects)) {
-                tryMatch(typeinfo_cast<GameObject*>(node));
-            }
+            for (auto node : CCArrayExt<CCObject*>(gameLayer->m_objects)) tryMatch(typeinfo_cast<GameObject*>(node));
         }
         if (gameLayer->m_objectLayer) {
             for (auto child : CCArrayExt<CCNode*>(gameLayer->m_objectLayer->getChildren())) {
                 if (auto batch = typeinfo_cast<CCSpriteBatchNode*>(child)) {
-                    for (auto node : CCArrayExt<CCNode*>(batch->getChildren())) {
-                        tryMatch(typeinfo_cast<GameObject*>(node));
-                    }
+                    for (auto node : CCArrayExt<CCNode*>(batch->getChildren())) tryMatch(typeinfo_cast<GameObject*>(node));
                 }
             }
         }
@@ -128,71 +136,28 @@ public:
     void update(float) override {
         auto gameLayer = GJBaseGameLayer::get();
         if (!gameLayer) return;
-
-        this->scanForSavedCorners(gameLayer);
+        this->scanForSavedObjects(gameLayer);
         g_levelLoaded = true;
 
         if (auto ed = LevelEditorLayer::get()) {
-            if (g_activeCustomType == 1) {
-                if (auto ui = ed->m_editorUI) {
-                    if (auto sel = ui->getSelectedObjects()) {
-                        for (auto node : CCArrayExt<CCObject*>(sel)) {
-                            if (auto obj = typeinfo_cast<GameObject*>(node)) {
-                                if (obj->m_objectID == 211 && !g_inverseCorners.count(obj)) {
-                                    g_inverseCorners.insert(obj);
-                                    obj->m_isHide = true;
-                                    obj->setVisible(false);
-                                }
-                            }
-                        }
-                    }
-                }
-                if (ed->m_undoObjects) {
-                    unsigned int cnt = ed->m_undoObjects->count();
-                    if (cnt > m_lastUndoCount) {
-                        for (unsigned int i = m_lastUndoCount; i < cnt; ++i) {
-                            if (auto undo = typeinfo_cast<UndoObject*>(ed->m_undoObjects->objectAtIndex(i))) {
-                                if (undo->m_command == UndoCommand::New && undo->m_objects) {
-                                    for (auto node : CCArrayExt<CCObject*>(undo->m_objects)) {
-                                        if (auto obj = typeinfo_cast<GameObject*>(node)) {
-                                            if (obj->m_objectID == 211) {
-                                                g_inverseCorners.insert(obj);
-                                                obj->m_isHide = true;
-                                                obj->setVisible(false);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if (ed->m_undoObjects) m_lastUndoCount = ed->m_undoObjects->count();
-
-            if (++m_saveTick >= 30) {
-                m_saveTick = 0;
-                saveCornersForLevel(ed->m_level);
-            }
+            if (++m_saveTick >= 30) { m_saveTick = 0; saveCustomObjectsForLevel(ed->m_level); }
         }
 
-        for (auto it = g_inverseCorners.begin(); it != g_inverseCorners.end(); ) {
-            GameObject* obj = *it;
-            if (!obj || obj->retainCount() <= 1) {
-                it = g_inverseCorners.erase(it);
-                continue;
+        for (auto it = g_customObjects.begin(); it != g_customObjects.end(); ) {
+            GameObject* obj = it->first;
+            int objType = it->second;
+            if (!obj || obj->retainCount() <= 1) { it = g_customObjects.erase(it); continue; }
+
+            auto& item = m_items[obj];
+            if (!item.spr || item.type != objType) {
+                if (item.spr) item.spr->removeFromParent();
+                item.spr = makeCustomSprite(objType, 30.f);
+                item.type = objType;
+                if (!item.spr) { it = g_customObjects.erase(it); continue; }
+                this->addChild(item.spr, 10);
             }
 
-            auto& spr = m_items[obj];
-            if (!spr) {
-                spr = makeCornerSprite(30.f);
-                if (!spr) {
-                    it = g_inverseCorners.erase(it);
-                    continue;
-                }
-                this->addChild(spr, 10);
-            }
-
+            auto spr = item.spr;
             obj->m_isHide = true;
             obj->setVisible(false);
             spr->setVisible(PlayLayer::get() != nullptr || obj->getParent() != nullptr);
@@ -221,6 +186,11 @@ public:
                         }
                     }
                 }
+                if (auto ed = LevelEditorLayer::get()) {
+                    if (ed->m_currentLayer >= 0 && obj->m_editorLayer != ed->m_currentLayer && obj->m_editorLayer2 != ed->m_currentLayer) {
+                        alpha = static_cast<GLubyte>(alpha * 0.35f);
+                    }
+                }
                 spr->setColor(col);
                 spr->setOpacity(alpha);
             }
@@ -228,8 +198,8 @@ public:
         }
 
         for (auto it = m_items.begin(); it != m_items.end(); ) {
-            if (g_inverseCorners.find(it->first) == g_inverseCorners.end()) {
-                if (it->second) it->second->removeFromParent();
+            if (g_customObjects.find(it->first) == g_customObjects.end()) {
+                if (it->second.spr) it->second.spr->removeFromParent();
                 it = m_items.erase(it);
             } else {
                 ++it;
@@ -247,74 +217,57 @@ static void attachVisualLayer(GJBaseGameLayer* layer) {
 
 class $modify(ExtraObjectsEditorLayer, LevelEditorLayer) {
     bool init(GJGameLevel* level, bool noUI) {
-        g_levelLoaded = false;
-        g_activeCustomType = 0;
-        g_inverseCorners.clear();
-        loadSavedCoords(level);
+        g_levelLoaded = false; g_activeCustomType = 0; g_customObjects.clear();
+        loadSavedEntries(level);
         if (!LevelEditorLayer::init(level, noUI)) return false;
         attachVisualLayer(this);
         return true;
     }
-    void onExit() override {
-        g_inverseCorners.clear();
-        CCLayer::onExit();
+
+    GameObject* createObject(int key, CCPoint position, bool noUndo) {
+        auto obj = LevelEditorLayer::createObject(key, position, noUndo);
+        if (obj && key == 211 && g_activeCustomType > 0) {
+            g_customObjects[obj] = g_activeCustomType;
+            obj->m_isHide = true;
+            obj->setVisible(false);
+        }
+        return obj;
     }
+
+    void onExit() override { g_customObjects.clear(); CCLayer::onExit(); }
 };
 
 class $modify(ExtraObjectsPlayLayer, PlayLayer) {
     bool init(GJGameLevel* level, bool useReplay) {
-        g_levelLoaded = false;
-        g_inverseCorners.clear();
-        loadSavedCoords(level);
+        g_levelLoaded = false; g_customObjects.clear();
+        loadSavedEntries(level);
         if (!PlayLayer::init(level, useReplay)) return false;
         attachVisualLayer(this);
         return true;
     }
-    void onExit() override {
-        g_inverseCorners.clear();
-        CCLayer::onExit();
-    }
+    void onExit() override { g_customObjects.clear(); CCLayer::onExit(); }
 };
 
 class $modify(ExtraObjectsPauseLayer, EditorPauseLayer) {
-    void onSave(CCObject* sender) {
-        if (auto editor = LevelEditorLayer::get()) saveCornersForLevel(editor->m_level);
-        EditorPauseLayer::onSave(sender);
-    }
-
-    void onSaveAndExit(CCObject* sender) {
-        if (auto editor = LevelEditorLayer::get()) saveCornersForLevel(editor->m_level);
-        EditorPauseLayer::onSaveAndExit(sender);
-    }
-
-    void onSaveAndPlay(CCObject* sender) {
-        if (auto editor = LevelEditorLayer::get()) saveCornersForLevel(editor->m_level);
-        EditorPauseLayer::onSaveAndPlay(sender);
-    }
-
-    void FLAlert_Clicked(FLAlertLayer* alert, bool btn2) {
-        if (btn2) {
-            if (auto editor = LevelEditorLayer::get()) saveCornersForLevel(editor->m_level);
-        }
-        EditorPauseLayer::FLAlert_Clicked(alert, btn2);
-    }
+    void onSave(CCObject* s) { if (auto e = LevelEditorLayer::get()) saveCustomObjectsForLevel(e->m_level); EditorPauseLayer::onSave(s); }
+    void onSaveAndExit(CCObject* s) { if (auto e = LevelEditorLayer::get()) saveCustomObjectsForLevel(e->m_level); EditorPauseLayer::onSaveAndExit(s); }
+    void onSaveAndPlay(CCObject* s) { if (auto e = LevelEditorLayer::get()) saveCustomObjectsForLevel(e->m_level); EditorPauseLayer::onSaveAndPlay(s); }
+    void FLAlert_Clicked(FLAlertLayer* a, bool b) { if (b) { if (auto e = LevelEditorLayer::get()) saveCustomObjectsForLevel(e->m_level); } EditorPauseLayer::FLAlert_Clicked(a, b); }
 };
 
 class $modify(ExtraObjectsEditorUI, EditorUI) {
     struct Fields {
         CCMenu* m_extraMenu = nullptr;
-        CCMenuItemSpriteExtra* m_cornerBtn = nullptr;
+        std::unordered_map<int, CCMenuItemSpriteExtra*> m_customBtns;
         CreateMenuItem* m_proxyCreateBtn = nullptr;
         bool m_extraOpen = false;
+        bool m_proxySelected = false;
     };
 
     CCSprite* makeSlotVisual(CCSprite* icon, bool selected) {
         auto bg = CCScale9Sprite::create(selected ? "GJ_button_02.png" : "GJ_button_04.png");
         bg->setContentSize({ 40.f, 40.f });
-        if (icon) {
-            icon->setPosition(bg->getContentSize() * 0.5f);
-            bg->addChild(icon, 5);
-        }
+        if (icon) { icon->setPosition(bg->getContentSize() * 0.5f); bg->addChild(icon, 5); }
         auto wrap = CCSprite::create();
         wrap->setContentSize(bg->getContentSize());
         bg->setPosition(wrap->getContentSize() * 0.5f);
@@ -335,19 +288,17 @@ class $modify(ExtraObjectsEditorUI, EditorUI) {
     }
 
     void updateCustomButtonHighlights() {
-        if (m_fields->m_cornerBtn) {
-            m_fields->m_cornerBtn->setNormalImage(
-                this->makeSlotVisual(makeCornerSprite(24.f), g_activeCustomType == 1)
-            );
+        for (auto const& [type, btn] : m_fields->m_customBtns) {
+            if (btn) btn->setNormalImage(this->makeSlotVisual(makeCustomSprite(type, 24.f), g_activeCustomType == type));
         }
     }
 
-    void clearCustomSelection() {
-        g_activeCustomType = 0;
-        this->updateCustomButtonHighlights();
-    }
+    void clearCustomSelection() { g_activeCustomType = 0; m_fields->m_proxySelected = false; this->updateCustomButtonHighlights(); }
 
     void hideExtraBar() {
+        if (m_fields->m_proxyCreateBtn && m_selectedObjectIndex == 211) {
+            EditorUI::onCreateButton(m_fields->m_proxyCreateBtn);
+        }
         m_fields->m_extraOpen = false;
         this->clearCustomSelection();
         if (m_fields->m_extraMenu) m_fields->m_extraMenu->setVisible(false);
@@ -357,14 +308,6 @@ class $modify(ExtraObjectsEditorUI, EditorUI) {
         EditorUI::setupCreateMenu();
         auto winSize = CCDirector::sharedDirector()->getWinSize();
 
-        auto objBtn = CCMenuItemSpriteExtra::create(
-            this->makeSlotVisual(makeCornerSprite(24.f), false),
-            this,
-            menu_selector(ExtraObjectsEditorUI::onSelectInverseCornerBtn)
-        );
-        objBtn->setID("inverse-corner-btn"_spr);
-        m_fields->m_cornerBtn = objBtn;
-
         auto proxyBtn = this->getCreateBtn(211, 4);
         proxyBtn->setVisible(false);
         m_fields->m_proxyCreateBtn = proxyBtn;
@@ -373,7 +316,19 @@ class $modify(ExtraObjectsEditorUI, EditorUI) {
         auto extraMenu = CCMenu::create();
         extraMenu->setPosition({ winSize.width * 0.5f, 45.f });
         extraMenu->setContentSize({ 360.f, 80.f });
-        extraMenu->addChild(objBtn);
+
+        for (int type = 1; type <= 4; ++type) {
+            auto btn = CCMenuItemSpriteExtra::create(
+                this->makeSlotVisual(makeCustomSprite(type, 24.f), false),
+                this,
+                menu_selector(ExtraObjectsEditorUI::onSelectCustomObjBtn)
+            );
+            btn->setTag(type);
+            btn->setID(fmt::format("custom-obj-btn-{}", type));
+            m_fields->m_customBtns[type] = btn;
+            extraMenu->addChild(btn);
+        }
+
         extraMenu->setLayout(RowLayout::create()->setGap(6.f)->setAxisAlignment(AxisAlignment::Center));
         extraMenu->setVisible(false);
         this->addChild(extraMenu, 20);
@@ -395,45 +350,43 @@ class $modify(ExtraObjectsEditorUI, EditorUI) {
             if (auto buildBtn = this->getChildByIDRecursive("build-mode-button")) this->toggleMode(buildBtn);
         }
         m_fields->m_extraOpen = !m_fields->m_extraOpen;
-        if (!m_fields->m_extraOpen) {
-            this->clearCustomSelection();
-        }
+        if (!m_fields->m_extraOpen) this->clearCustomSelection();
         this->updateBarVisibility();
     }
 
-    void onSelectBuildTab(CCObject* sender) { this->hideExtraBar(); EditorUI::onSelectBuildTab(sender); }
-    void toggleMode(CCObject* sender) { this->hideExtraBar(); EditorUI::toggleMode(sender); }
+    void onSelectBuildTab(CCObject* s) { this->hideExtraBar(); EditorUI::onSelectBuildTab(s); }
+    void toggleMode(CCObject* s) { this->hideExtraBar(); EditorUI::toggleMode(s); }
 
-    void onSelectInverseCornerBtn(CCObject*) {
-        if (m_fields->m_proxyCreateBtn) EditorUI::onCreateButton(m_fields->m_proxyCreateBtn);
-        g_activeCustomType = 1;
+    void onSelectCustomObjBtn(CCObject* s) {
+        if (m_fields->m_proxyCreateBtn && !m_fields->m_proxySelected) {
+            EditorUI::onCreateButton(m_fields->m_proxyCreateBtn);
+            m_fields->m_proxySelected = true;
+        }
+        g_activeCustomType = s ? s->getTag() : 1;
         this->updateCustomButtonHighlights();
         this->updateBarVisibility();
     }
 
-    void onCreateButton(CCObject* sender) {
-        this->clearCustomSelection();
-        EditorUI::onCreateButton(sender);
-    }
+    void onCreateButton(CCObject* s) { this->clearCustomSelection(); EditorUI::onCreateButton(s); }
 
-    void onDuplicate(CCObject* sender) {
-        bool hadCorner = false;
+    void onDuplicate(CCObject* s) {
+        int dupType = 0;
         if (auto sel = this->getSelectedObjects()) {
             for (auto node : CCArrayExt<CCObject*>(sel)) {
                 if (auto obj = typeinfo_cast<GameObject*>(node)) {
-                    if (g_inverseCorners.count(obj)) { hadCorner = true; break; }
+                    auto it = g_customObjects.find(obj);
+                    if (it != g_customObjects.end()) { dupType = it->second; break; }
                 }
             }
         }
-        EditorUI::onDuplicate(sender);
-        if (hadCorner) {
+        EditorUI::onDuplicate(s);
+        if (dupType > 0) {
             if (auto sel = this->getSelectedObjects()) {
                 for (auto node : CCArrayExt<CCObject*>(sel)) {
                     if (auto obj = typeinfo_cast<GameObject*>(node)) {
-                        if (obj->m_objectID == 211) {
-                            g_inverseCorners.insert(obj);
-                            obj->m_isHide = true;
-                            obj->setVisible(false);
+                        if (obj->m_objectID == 211 && !g_customObjects.count(obj)) {
+                            g_customObjects[obj] = dupType;
+                            obj->m_isHide = true; obj->setVisible(false);
                         }
                     }
                 }
@@ -441,14 +394,12 @@ class $modify(ExtraObjectsEditorUI, EditorUI) {
         }
     }
 
-    void onDelete(CCObject* sender) {
+    void onDelete(CCObject* s) {
         if (auto sel = this->getSelectedObjects()) {
             for (auto node : CCArrayExt<CCObject*>(sel)) {
-                if (auto obj = typeinfo_cast<GameObject*>(node)) {
-                    g_inverseCorners.erase(obj);
-                }
+                if (auto obj = typeinfo_cast<GameObject*>(node)) g_customObjects.erase(obj);
             }
         }
-        EditorUI::onDelete(sender);
+        EditorUI::onDelete(s);
     }
 };

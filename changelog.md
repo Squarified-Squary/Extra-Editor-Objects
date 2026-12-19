@@ -1,4 +1,9 @@
-# <cg>v1.0.0</c>
-* <cy>Initial release!</c>
-* Added the <cg>Extra Editor Objects</c> toggle button and bottom object dock in the level editor.
-* Added the <cb>Inverse Rounded Corner</c> with full rotation, flip, scale, **Swipe**, color channel, HSV, blending, live trigger, and level save/reload support.
+# v1.0.1
+- Potential bug-fixes.
+- Added layer transparency so you can tell whenever the objects are in an inactive layer or not.
+- Added circle holes (small, medium, large).
+
+# v1.0.0
+- Initial release.
+- Added the **Extra Objects** dock in the level editor.
+- Added the **Inverse Rounded Corner** object with full color, blending, rotation, scaling, duplication, and level persistence support.
