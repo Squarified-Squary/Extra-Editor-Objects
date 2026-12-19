@@ -1,23 +1,14 @@
 # Extra Editor Objects
-This is where she makes a mod.
 
-<img src="logo.png" width="150" alt="the mod's logo" />
+Adds quality-of-life objects to the Geometry Dash level editor, helping make building levels ~1.5x easier.
 
-*Update logo.png to change your mod's icon (please)*
+<img src="logo.png" width="150" alt="Extra Editor Objects logo" />
 
-## Getting started
-We recommend heading over to [the getting started section on our docs](https://docs.geode-sdk.org/getting-started/) for useful info on what to do next.
+## Features
+- Adds a dedicated **Extra Objects** dock in the level editor
+- Includes the **Inverse Rounded Corner** object with full color, opacity, blending, rotation, scaling, duplication, and level persistence support
 
-## Build instructions
-For more info, see [our docs](https://docs.geode-sdk.org/getting-started/create-mod#build)
+## Build Instructions
 ```sh
-# Assuming you have the Geode CLI set up already
 geode build
 ```
-
-# Resources
-* [Geode SDK Documentation](https://docs.geode-sdk.org/)
-* [Geode SDK Source Code](https://github.com/geode-sdk/geode/)
-* [Geode CLI](https://github.com/geode-sdk/cli)
-* [Bindings](https://github.com/geode-sdk/bindings/)
-* [Dev Tools](https://github.com/geode-sdk/DevTools)
