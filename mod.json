@@ -1,0 +1,31 @@
+{
+    "geode":  "6.1.0",
+    "gd":  {
+               "win":  "2.2091",
+               "android":  "2.2091",
+               "mac":  "2.2091",
+               "ios":  "2.2091"
+           },
+    "id":  "squarified.extra-editor-objects",
+    "name":  "Extra Editor Objects",
+    "version":  "v1.0.0",
+    "developer":  "squarified",
+    "description":  "Adds quality-of-life objects to the editor, helping editing levels, about... 1.5x easier...",
+    "tags":  [
+                 "editor",
+                 "offline",
+                 "utility",
+                 "enhancement",
+                 "customization"
+             ],
+    "dependencies":  {
+                         "geode.node-ids":  "\u003e=v1.23.3"
+                     },
+    "resources":  {
+                      "files":  [
+                                    "resources/inverse_rounded_corner.png",
+                                    "resources/customobjectsicon.png"
+                                ]
+                  },
+    "repository":  "https://github.com"
+}

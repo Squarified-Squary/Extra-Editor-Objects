@@ -1,0 +1,14 @@
+name: Build Geode Mod
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    uses: geode-sdk/build-geode-mod/.github/workflows/build.yml@v1
+    with:
+      platforms: [ win, mac, android64, android32 ]
